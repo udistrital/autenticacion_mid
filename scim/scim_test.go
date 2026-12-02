@@ -50,7 +50,7 @@ func fakeUsuariosIS(t *testing.T, usuarios map[string]string, filtros map[string
 		filter := r.URL.Query().Get("filter")
 		valor := strings.Trim(filter[strings.Index(filter, `"`):], `"`)
 		var ids []string
-		if !strings.HasPrefix(filter, "userName") {
+		if !strings.HasPrefix(filter, attrUserName) {
 			ids = filtros[filter]
 		} else {
 			for id, nombre := range usuarios {
@@ -103,7 +103,7 @@ func TestGetGruposUsuarioDesempateToken(t *testing.T) {
 }
 
 // TestGetGruposUsuarioDesempateCorreo comprueba que si el token no es de
-// ninguna cuenta, se usa la del correo institucional.
+// ninguna cuenta, se usa la del nombre de usuario del correo.
 func TestGetGruposUsuarioDesempateCorreo(t *testing.T) {
 	usarDominio(t, "ejemplo.edu.co")
 	cuentas := map[string][]map[string]any{
@@ -152,7 +152,47 @@ func TestGetGruposUsuarioDesempateCorreo(t *testing.T) {
 	assert.Equal(t, "u1", u.ID)
 }
 
-func TestCuentaDelCorreo(t *testing.T) {
+// TestGetGruposUsuarioSinCorreo comprueba que un correo institucional sin cuenta
+// usa la del nombre de usuario.
+func TestGetGruposUsuarioSinCorreo(t *testing.T) {
+	// Solo luis@ejemplo.edu.co está en una cuenta.
+	fakeUsuariosIS(t,
+		map[string]string{"u1": "ijrianoa", "u2": "luis"},
+		map[string][]string{`emails eq "luis@ejemplo.edu.co"`: {"u2"}})
+
+	casos := []struct {
+		nombre  string
+		dominio string
+		correo  string
+		cuenta  string // "" si no se encuentra
+		email   string // el correo de la respuesta
+	}{
+		{"cuenta del nombre de usuario", "ejemplo.edu.co", "ijrianoa@ejemplo.edu.co", "ijrianoa", "ijrianoa@ejemplo.edu.co"},
+		{"sin distinguir mayúsculas", "ejemplo.edu.co", "IJRianoa@Ejemplo.edu.co", "ijrianoa", "IJRianoa@Ejemplo.edu.co"},
+		{"una cuenta tiene el correo", "ejemplo.edu.co", "luis@ejemplo.edu.co", "luis", ""},
+		{"ninguna cuenta", "ejemplo.edu.co", "nadie@ejemplo.edu.co", "", ""},
+		{"correo no institucional", "ejemplo.edu.co", "ijrianoa@gmail.com", "", ""},
+		{"otro dominio", "ejemplo.edu.co", "ijrianoa@otro.edu.co", "", ""},
+		{"sin dominio configurado", "", "ijrianoa@ejemplo.edu.co", "", ""},
+	}
+	for _, c := range casos {
+		t.Run(c.nombre, func(t *testing.T) {
+			usarDominio(t, c.dominio)
+
+			u, err := GetGruposUsuario(context.Background(), c.correo)
+			require.NoError(t, err)
+			if c.cuenta == "" {
+				assert.Nil(t, u)
+				return
+			}
+			require.NotNil(t, u)
+			assert.Equal(t, c.cuenta, u.UserName)
+			assert.Equal(t, c.email, u.Email)
+		})
+	}
+}
+
+func TestGetCuentaByEmailUsername(t *testing.T) {
 	usarDominio(t, "ejemplo.edu.co")
 	cuenta := func(nombre, documento string) scimUser {
 		var u scimUser
@@ -177,14 +217,14 @@ func TestCuentaDelCorreo(t *testing.T) {
 		{"no es un correo", "ana", []scimUser{cuenta("ana", "1")}, ""},
 	} {
 		got := ""
-		if u := cuentaDelCorreo(c.correo, c.usuarios); u != nil {
+		if u := getCuentaByEmailUsername(c.correo, c.usuarios); u != nil {
 			got = u.UserName
 		}
 		assert.Equal(t, c.want, got, c.nombre)
 	}
 
 	usarDominio(t, "")
-	assert.Nil(t, cuentaDelCorreo("ana@ejemplo.edu.co", []scimUser{cuenta("ana", "1")}), "sin dominio configurado")
+	assert.Nil(t, getCuentaByEmailUsername("ana@ejemplo.edu.co", []scimUser{cuenta("ana", "1")}), "sin dominio configurado")
 }
 
 func TestGetInfoByDocumento(t *testing.T) {

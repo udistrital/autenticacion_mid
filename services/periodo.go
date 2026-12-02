@@ -14,7 +14,7 @@ import (
 
 var ErrConsultaUsuario = errors.New("error al consultar el usuario")
 
-// maxConsultasConcurrentes limita las llamadas simultáneas a Terceros y a IS 7.3.
+// maxConsultasConcurrentes limita las llamadas simultáneas a Terceros y a IS.
 const maxConsultasConcurrentes = 10
 
 func GetPeriodoInfo(ctx context.Context, documento string, query map[string]string, limit int64, offset int64) (map[string]any, error) {
@@ -64,8 +64,8 @@ func GetPeriodoInfo(ctx context.Context, documento string, query map[string]stri
 	return response, nil
 }
 
-// consultarPersonas consulta Terceros y IS 7.3 una sola vez por documento, en
-// paralelo. IS 7.3 solo se consulta si el tercero existe.
+// consultarPersonas consulta Terceros e IS una sola vez por documento, en
+// paralelo. IS solo se consulta si el tercero existe.
 func consultarPersonas(ctx context.Context, documentos []string) map[string]models.InfoPersona {
 	personas := make(map[string]models.InfoPersona, len(documentos))
 	var mu sync.Mutex

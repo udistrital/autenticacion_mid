@@ -71,7 +71,7 @@ type PeriodoRolUsuario struct {
 	IdTercero    int    `json:"id_tercero"`
 }
 
-// InfoPersona agrupa lo consultado en Terceros y en IS 7.3 para un documento.
+// InfoPersona agrupa lo consultado en Terceros y en IS para un documento.
 type InfoPersona struct {
 	Tercero    TerceroInfo
 	ErrTercero error
