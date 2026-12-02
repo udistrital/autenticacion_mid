@@ -19,13 +19,16 @@ import (
 	"github.com/udistrital/utils_oas/ssm"
 )
 
-// Llamadas a WSO2 IS 7.3: operaciones sobre usuarios y grupos con su API SCIM2,
+// Llamadas a WSO2 IS: operaciones sobre usuarios y grupos con su API SCIM2,
 // y tokens client_credentials.
 
 const (
 	customSchema     = "urn:scim:schemas:extension:custom:User"
 	scimScopes       = "internal_user_mgt_list internal_user_mgt_view internal_group_mgt_view internal_group_mgt_update"
 	auditoriaUserKey = "user"
+
+	attrUserName = "userName"
+	attrEmails   = "emails"
 )
 
 var wso2ISBasePath = beego.AppConfig.String("Wso2IsService")
@@ -122,42 +125,48 @@ var (
 	isClient    = &http.Client{Timeout: 30 * time.Second}
 )
 
-// GetGruposUsuario devuelve los datos y grupos del usuario en IS 7.3 por
-// correo o nombre de usuario, o nil si no coincide una sola cuenta. Si varias
-// cuentas comparten el correo, usa la del token o, si no hay, la del correo.
+// GetGruposUsuario devuelve la cuenta del usuario (correo o nombre de usuario)
+// con sus grupos, o nil si no hay una sola.
 func GetGruposUsuario(ctx context.Context, usuario string) (*Usuario, error) {
-	atributo := "userName"
-	if strings.Contains(usuario, "@") {
-		atributo = "emails"
+	porCorreo := strings.Contains(usuario, "@")
+	atributo := attrUserName
+	if porCorreo {
+		atributo = attrEmails
 	}
+
 	usuarios, err := buscarUsuarios(ctx, atributo, usuario)
 	if err != nil {
 		return nil, fmt.Errorf("error al obtener los grupos del usuario %s: %w", usuario, err)
 	}
 
+	if len(usuarios) == 1 {
+		return toUsuario(usuarios[0]), nil
+	}
+	if porCorreo && len(usuarios) == 0 {
+		return getCuentaByUsername(ctx, usuario)
+	}
 	if len(usuarios) == 0 {
 		logs.Warning("usuario no registrado %s", usuario)
 		return nil, nil
 	}
 
-	cuenta := &usuarios[0]
-	if len(usuarios) > 1 {
-		sub, _ := ctx.Value(auditoriaUserKey).(string)
-		if cuenta = cuentaDelToken(sub, usuarios); cuenta != nil {
-			logs.Info("%d cuentas tienen el email %s: se usa %s (%s), la del token", len(usuarios), usuario, cuenta.UserName, cuenta.ID)
-		} else if cuenta = cuentaDelCorreo(usuario, usuarios); cuenta != nil {
-			logs.Info("%d cuentas tienen el email %s: se usa %s (%s), la del correo", len(usuarios), usuario, cuenta.UserName, cuenta.ID)
-		} else {
-			logs.Warning("%d cuentas tienen el email %s y ninguna es la del token (%s) ni la del correo: usuario no registrado", len(usuarios), usuario, sub)
-			return nil, nil
-		}
+	// Varias cuentas tienen el correo.
+	sub, _ := ctx.Value(auditoriaUserKey).(string)
+	if cuenta := getCuentaByToken(sub, usuarios); cuenta != nil {
+		logs.Info("%d cuentas tienen el email %s: se usa la del token, %s", len(usuarios), usuario, cuenta.UserName)
+		return toUsuario(*cuenta), nil
+	}
+	if cuenta := getCuentaByEmailUsername(usuario, usuarios); cuenta != nil {
+		logs.Info("%d cuentas tienen el email %s: se usa %s, su nombre de usuario", len(usuarios), usuario, cuenta.UserName)
+		return toUsuario(*cuenta), nil
 	}
 
-	return toUsuario(*cuenta), nil
+	logs.Warning("usuario no registrado %s: lo tienen %d cuentas, ninguna del token (%s) ni con su nombre de usuario", usuario, len(usuarios), sub)
+	return nil, nil
 }
 
-// GetInfoByDocumento devuelve los datos y grupos del usuario en IS 7.3 por
-// documento, o nil si no coincide una sola cuenta.
+// GetInfoByDocumento devuelve los datos y grupos del usuario por documento, o
+// nil si no coincide una sola cuenta.
 func GetInfoByDocumento(ctx context.Context, documento string) (*Usuario, error) {
 	usuarios, err := buscarUsuarios(ctx, customSchema+":documento", documento)
 	if err != nil {
@@ -176,8 +185,8 @@ func GetInfoByDocumento(ctx context.Context, documento string) (*Usuario, error)
 	return toUsuario(usuarios[0]), nil
 }
 
-// AgregarUsuarioGrupo agrega el usuario al grupo de IS 7.3. Falla si no hay
-// un solo grupo con ese nombre.
+// AgregarUsuarioGrupo agrega el usuario al grupo. Falla si no hay un solo grupo
+// con ese nombre.
 func AgregarUsuarioGrupo(ctx context.Context, usuario *Usuario, grupo string) error {
 	operacion := scimOperacion{
 		Op:    "add",
@@ -189,8 +198,8 @@ func AgregarUsuarioGrupo(ctx context.Context, usuario *Usuario, grupo string) er
 	return nil
 }
 
-// QuitarUsuarioGrupo quita el usuario con ID usuarioID del grupo de IS 7.3.
-// Falla si no hay un solo grupo con ese nombre.
+// QuitarUsuarioGrupo quita el usuario con ID usuarioID del grupo. Falla si no
+// hay un solo grupo con ese nombre.
 func QuitarUsuarioGrupo(ctx context.Context, usuarioID, grupo string) error {
 	operacion := scimOperacion{
 		Op:   "remove",
@@ -234,11 +243,9 @@ func ClientCredentialsRequest(ctx context.Context, clientID, clientSecret, scope
 	return response, err
 }
 
-// cuentaDelToken devuelve la cuenta de usuarios a la que pertenece el token con
-// el sub dado, o nil. El sub es el ID de la cuenta o su nombre de usuario, al que
-// IS puede anteponer PRIMARY/ y agregar @carbon.super. Los inicios de sesión
-// federados no coinciden con ninguna cuenta.
-func cuentaDelToken(sub string, usuarios []scimUser) *scimUser {
+// getCuentaByToken devuelve la cuenta del token, por el ID o el nombre de usuario
+// de su sub, o nil.
+func getCuentaByToken(sub string, usuarios []scimUser) *scimUser {
 	if sub == "" {
 		return nil
 	}
@@ -261,14 +268,39 @@ func cuentaDelToken(sub string, usuarios []scimUser) *scimUser {
 	return nil
 }
 
-// cuentaDelCorreo devuelve la única cuenta con documento cuyo nombre de usuario
-// es la parte del correo institucional antes de la @, o nil.
-func cuentaDelCorreo(correo string, usuarios []scimUser) *scimUser {
-	i := strings.LastIndex(correo, "@")
-	if dominioInstitucional == "" || i <= 0 || !strings.EqualFold(correo[i+1:], dominioInstitucional) {
+// getCuentaByUsername busca la cuenta de un correo institucional por su nombre
+// de usuario.
+func getCuentaByUsername(ctx context.Context, correo string) (*Usuario, error) {
+	username, ok := getEmailUsername(correo)
+	if !ok {
+		logs.Warning("usuario no registrado %s", correo)
+		return nil, nil
+	}
+
+	usuario, err := GetGruposUsuario(ctx, username)
+	if usuario != nil && usuario.Email == "" {
+		usuario.Email = correo
+	}
+	return usuario, err
+}
+
+// getEmailUsername devuelve el nombre de usuario de un correo institucional, la
+// parte antes de la @.
+func getEmailUsername(correo string) (string, bool) {
+	nombre, dominio, ok := strings.Cut(correo, "@")
+	if !ok || nombre == "" || dominioInstitucional == "" || !strings.EqualFold(dominio, dominioInstitucional) {
+		return "", false
+	}
+	return nombre, true
+}
+
+// getCuentaByEmailUsername devuelve la única cuenta con documento y el nombre de
+// usuario del correo, o nil.
+func getCuentaByEmailUsername(correo string, usuarios []scimUser) *scimUser {
+	nombre, ok := getEmailUsername(correo)
+	if !ok {
 		return nil
 	}
-	nombre := correo[:i]
 
 	var cuenta *scimUser
 	for i := range usuarios {
@@ -308,8 +340,8 @@ func modificarGrupo(ctx context.Context, grupo string, operacion scimOperacion) 
 	return callWSO2IS(ctx, http.MethodPatch, endpoint, body, nil)
 }
 
-// buscarGrupo busca el grupo por nombre en IS 7.3 y lo devuelve con sus roles.
-// Falla si no hay uno solo.
+// buscarGrupo busca el grupo por nombre y lo devuelve con sus roles. Falla si
+// no hay uno solo.
 func buscarGrupo(ctx context.Context, nombre string) (scimGroup, error) {
 	query := url.Values{}
 	query.Set("filter", "displayName eq "+scimString(nombre))
@@ -374,9 +406,9 @@ func scimString(v string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(v) + `"`
 }
 
-// callWSO2IS envía payload como JSON a IS 7.3 y decodifica la respuesta en
-// target; ambos son opcionales. Si IS responde HTTP 401, reintenta una vez con un
-// token nuevo. Si la respuesta no es exitosa, el error incluye su estado y cuerpo.
+// callWSO2IS envía payload como JSON y decodifica la respuesta en target; ambos
+// son opcionales. Si IS responde HTTP 401, reintenta una vez con un token nuevo.
+// Si la respuesta no es exitosa, el error incluye su estado y cuerpo.
 func callWSO2IS(ctx context.Context, method, endpoint string, payload, target any) error {
 	var data []byte
 	if payload != nil {
@@ -414,9 +446,9 @@ func callWSO2IS(ctx context.Context, method, endpoint string, payload, target an
 	return nil
 }
 
-// enviarWSO2IS envía una petición a IS 7.3 con el token de la aplicación y
-// devuelve la respuesta. Crea el cuerpo desde data en cada llamada para poder
-// reenviar la petición. data es opcional.
+// enviarWSO2IS envía una petición con el token de la aplicación y devuelve la
+// respuesta. Crea el cuerpo desde data en cada llamada para poder reenviar la
+// petición. data es opcional.
 func enviarWSO2IS(ctx context.Context, method, endpoint string, data []byte) (*http.Response, error) {
 	bearer, err := getToken(ctx)
 	if err != nil {

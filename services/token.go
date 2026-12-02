@@ -39,7 +39,7 @@ func GetInfoByEmail(ctx context.Context, m *models.Token) (u *models.UserInfo, e
 	return u, nil
 }
 
-// GetInfoUsuario devuelve los datos, roles y grupos del usuario en IS 7.3, sin los
+// GetInfoUsuario devuelve los datos, roles y grupos del usuario en IS, sin los
 // grupos con roles, junto con sus datos de estudiante.
 func GetInfoUsuario(ctx context.Context, user models.UserName) (*models.InfoUsuario, map[string]any) {
 	usuario, err := scim.GetGruposUsuario(ctx, user.User)
@@ -63,7 +63,7 @@ func GetInfoUsuario(ctx context.Context, user models.UserName) (*models.InfoUsua
 	return mergeUsuarioEstudiante(*usuario, estudiante), nil
 }
 
-// GetInfoDocumento devuelve los datos, roles y grupos del usuario en IS 7.3 por
+// GetInfoDocumento devuelve los datos, roles y grupos del usuario en IS por
 // documento, sin los grupos con roles, junto con sus datos de estudiante.
 func GetInfoDocumento(ctx context.Context, user models.Documento) (*models.InfoUsuario, map[string]any) {
 	usuario, err := scim.GetInfoByDocumento(ctx, user.Numero)
