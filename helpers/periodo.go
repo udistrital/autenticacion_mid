@@ -23,7 +23,7 @@ func GetPeriodoUsuario(ctx context.Context, documento string, query map[string]s
 	}
 	queryString := "query=" + strings.Join(queryParams, ",")
 
-	urlGetPeriodoUsuario := rolesCrudService + "usuarios/" + documento + "/periodos?" + queryString + "&limit=" + strconv.Itoa(int(limit)) + "&offset=" + strconv.Itoa(int(offset))
+	urlGetPeriodoUsuario := rolesCrudService + "usuarios/periodos/" + documento + "?" + queryString + "&limit=" + strconv.Itoa(int(limit)) + "&offset=" + strconv.Itoa(int(offset))
 
 	_, err := request.GetWithContext(ctx, urlGetPeriodoUsuario, &PeriodoUsuario)
 	if err != nil {
