@@ -73,15 +73,11 @@ func fakeUsuariosIS(t *testing.T, usuarios map[string]string, filtros map[string
 // un correo se usa la del token.
 func TestGetGruposUsuarioDesempateToken(t *testing.T) {
 	fakeUsuariosIS(t,
-		map[string]string{"9ef63ad4-0000-4000-8000-000000000001": "ana", "9ef63ad4-0000-4000-8000-000000000002": "ana.old", "u3": "otro"},
-		map[string][]string{`emails eq "ana@gmail.com"`: {"9ef63ad4-0000-4000-8000-000000000001", "9ef63ad4-0000-4000-8000-000000000002"}})
+		map[string]string{"00000000-0000-4000-8000-000000000001": "user1", "00000000-0000-4000-8000-000000000002": "user2", "u3": "user3"},
+		map[string][]string{`emails eq "user1@gmail.com"`: {"00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"}})
 
 	elegido := func(sub string) string {
-		ctx := context.Background()
-		if sub != "" {
-			ctx = context.WithValue(ctx, auditoriaUserKey, sub)
-		}
-		u, err := GetGruposUsuario(ctx, "ana@gmail.com")
+		u, err := GetGruposUsuario(context.Background(), "user1@gmail.com", sub)
 		require.NoError(t, err, "sub %q", sub)
 		if u == nil {
 			return ""
@@ -90,13 +86,13 @@ func TestGetGruposUsuarioDesempateToken(t *testing.T) {
 	}
 
 	for sub, want := range map[string]string{
-		"9ef63ad4-0000-4000-8000-000000000002": "ana.old", // el ID de la cuenta
-		"ANA":                                  "ana",     // el nombre de usuario, sin importar mayúsculas
-		"ana@carbon.super":                     "ana",     // el nombre de usuario con el tenant
-		"PRIMARY/ana.old@carbon.super":         "ana.old", // el nombre de usuario con el user store y el tenant
-		"otro":                                 "",        // la cuenta de otro usuario
-		"f0f0f0f0-federated-login":             "",        // un inicio de sesión federado
-		"":                                     "",        // sin usuario, p. ej. un token client_credentials
+		"00000000-0000-4000-8000-000000000002": "user2", // el ID de la cuenta
+		"USER1":                                "user1", // el nombre de usuario, sin importar mayúsculas
+		"user1@carbon.super":                   "user1", // el nombre de usuario con el tenant
+		"PRIMARY/user2@carbon.super":           "user2", // el nombre de usuario con el user store y el tenant
+		"user3":                                "",      // la cuenta de otro usuario
+		"f0f0f0f0-federated-login":             "",      // un inicio de sesión federado
+		"":                                     "",      // sin usuario, p. ej. un token client_credentials
 	} {
 		assert.Equal(t, want, elegido(sub), "sub %q", sub)
 	}
@@ -108,19 +104,19 @@ func TestGetGruposUsuarioDesempateCorreo(t *testing.T) {
 	usarDominio(t, "ejemplo.edu.co")
 	cuentas := map[string][]map[string]any{
 		// La cuenta propia y otra sin documento.
-		"cdbarragang@ejemplo.edu.co": {
-			{"id": "u1", "userName": "CBG"},
-			{"id": "u2", "userName": "cdbarragang", customSchema: map[string]string{"documento": "100"}},
+		"user2@ejemplo.edu.co": {
+			{"id": "u1", "userName": "user1"},
+			{"id": "u2", "userName": "user2", customSchema: map[string]string{"documento": "100"}},
 		},
 		// Ninguna sigue la convención.
-		"ana@ejemplo.edu.co": {
-			{"id": "u3", "userName": "ana1", customSchema: map[string]string{"documento": "200"}},
-			{"id": "u4", "userName": "ana2", customSchema: map[string]string{"documento": "200"}},
+		"user7@ejemplo.edu.co": {
+			{"id": "u3", "userName": "user3", customSchema: map[string]string{"documento": "200"}},
+			{"id": "u4", "userName": "user4", customSchema: map[string]string{"documento": "200"}},
 		},
 		// Correo no institucional.
-		"luis@gmail.com": {
-			{"id": "u5", "userName": "luis", customSchema: map[string]string{"documento": "300"}},
-			{"id": "u6", "userName": "luis2", customSchema: map[string]string{"documento": "300"}},
+		"user5@gmail.com": {
+			{"id": "u5", "userName": "user5", customSchema: map[string]string{"documento": "300"}},
+			{"id": "u6", "userName": "user6", customSchema: map[string]string{"documento": "300"}},
 		},
 	}
 	mux := http.NewServeMux()
@@ -131,22 +127,22 @@ func TestGetGruposUsuarioDesempateCorreo(t *testing.T) {
 	})
 	fakeIS(t, mux)
 
-	federado := context.WithValue(context.Background(), auditoriaUserKey, "f0f0f0f0-federated-login")
-	for _, ctx := range []context.Context{federado, context.Background()} {
-		u, err := GetGruposUsuario(ctx, "cdbarragang@ejemplo.edu.co")
+	ctx := context.Background()
+	for _, sub := range []string{"f0f0f0f0-federated-login", ""} {
+		u, err := GetGruposUsuario(ctx, "user2@ejemplo.edu.co", sub)
 		require.NoError(t, err)
 		require.NotNil(t, u)
 		assert.Equal(t, "u2", u.ID)
 
-		for _, correo := range []string{"ana@ejemplo.edu.co", "luis@gmail.com"} {
-			u, err = GetGruposUsuario(ctx, correo)
+		for _, correo := range []string{"user7@ejemplo.edu.co", "user5@gmail.com"} {
+			u, err = GetGruposUsuario(ctx, correo, sub)
 			require.NoError(t, err)
 			assert.Nil(t, u, correo)
 		}
 	}
 
 	// El token tiene prioridad.
-	u, err := GetGruposUsuario(context.WithValue(context.Background(), auditoriaUserKey, "u1"), "cdbarragang@ejemplo.edu.co")
+	u, err := GetGruposUsuario(ctx, "user2@ejemplo.edu.co", "u1")
 	require.NoError(t, err)
 	require.NotNil(t, u)
 	assert.Equal(t, "u1", u.ID)
@@ -155,10 +151,10 @@ func TestGetGruposUsuarioDesempateCorreo(t *testing.T) {
 // TestGetGruposUsuarioSinCorreo comprueba que un correo institucional sin cuenta
 // usa la del nombre de usuario.
 func TestGetGruposUsuarioSinCorreo(t *testing.T) {
-	// Solo luis@ejemplo.edu.co está en una cuenta.
+	// Solo user2@ejemplo.edu.co está en una cuenta.
 	fakeUsuariosIS(t,
-		map[string]string{"u1": "ijrianoa", "u2": "luis"},
-		map[string][]string{`emails eq "luis@ejemplo.edu.co"`: {"u2"}})
+		map[string]string{"u1": "user1", "u2": "user2"},
+		map[string][]string{`emails eq "user2@ejemplo.edu.co"`: {"u2"}})
 
 	casos := []struct {
 		nombre  string
@@ -167,19 +163,19 @@ func TestGetGruposUsuarioSinCorreo(t *testing.T) {
 		cuenta  string // "" si no se encuentra
 		email   string // el correo de la respuesta
 	}{
-		{"cuenta del nombre de usuario", "ejemplo.edu.co", "ijrianoa@ejemplo.edu.co", "ijrianoa", "ijrianoa@ejemplo.edu.co"},
-		{"sin distinguir mayúsculas", "ejemplo.edu.co", "IJRianoa@Ejemplo.edu.co", "ijrianoa", "IJRianoa@Ejemplo.edu.co"},
-		{"una cuenta tiene el correo", "ejemplo.edu.co", "luis@ejemplo.edu.co", "luis", ""},
-		{"ninguna cuenta", "ejemplo.edu.co", "nadie@ejemplo.edu.co", "", ""},
-		{"correo no institucional", "ejemplo.edu.co", "ijrianoa@gmail.com", "", ""},
-		{"otro dominio", "ejemplo.edu.co", "ijrianoa@otro.edu.co", "", ""},
-		{"sin dominio configurado", "", "ijrianoa@ejemplo.edu.co", "", ""},
+		{"cuenta del nombre de usuario", "ejemplo.edu.co", "user1@ejemplo.edu.co", "user1", "user1@ejemplo.edu.co"},
+		{"sin distinguir mayúsculas", "ejemplo.edu.co", "User1@Ejemplo.edu.co", "user1", "User1@Ejemplo.edu.co"},
+		{"una cuenta tiene el correo", "ejemplo.edu.co", "user2@ejemplo.edu.co", "user2", ""},
+		{"ninguna cuenta", "ejemplo.edu.co", "user3@ejemplo.edu.co", "", ""},
+		{"correo no institucional", "ejemplo.edu.co", "user1@gmail.com", "", ""},
+		{"otro dominio", "ejemplo.edu.co", "user1@otro.edu.co", "", ""},
+		{"sin dominio configurado", "", "user1@ejemplo.edu.co", "", ""},
 	}
 	for _, c := range casos {
 		t.Run(c.nombre, func(t *testing.T) {
 			usarDominio(t, c.dominio)
 
-			u, err := GetGruposUsuario(context.Background(), c.correo)
+			u, err := GetGruposUsuario(context.Background(), c.correo, "")
 			require.NoError(t, err)
 			if c.cuenta == "" {
 				assert.Nil(t, u)
@@ -206,15 +202,15 @@ func TestGetCuentaByEmailUsername(t *testing.T) {
 		usuarios []scimUser
 		want     string
 	}{
-		{"la convención con documento", "ana@ejemplo.edu.co", []scimUser{cuenta("ANA2", "1"), cuenta("Ana", "1")}, "Ana"},
-		{"sin documento", "ana@ejemplo.edu.co", []scimUser{cuenta("ana", ""), cuenta("ana2", "1")}, ""},
-		{"ninguna sigue la convención", "ana@ejemplo.edu.co", []scimUser{cuenta("ana1", "1"), cuenta("ana2", "1")}, ""},
-		{"dos siguen la convención", "ana@ejemplo.edu.co", []scimUser{cuenta("ana", "1"), cuenta("ANA", "2")}, ""},
-		{"correo institucional en mayúsculas", "Ana@Ejemplo.edu.co", []scimUser{cuenta("ana", "1"), cuenta("ana2", "1")}, "ana"},
-		{"correo no institucional", "ana@gmail.com", []scimUser{cuenta("ana", "1"), cuenta("ana2", "1")}, ""},
-		{"subdominio", "ana@correo.ejemplo.edu.co", []scimUser{cuenta("ana", "1"), cuenta("ana2", "1")}, ""},
+		{"la convención con documento", "user1@ejemplo.edu.co", []scimUser{cuenta("USER2", "1"), cuenta("User1", "1")}, "User1"},
+		{"sin documento", "user1@ejemplo.edu.co", []scimUser{cuenta("user1", ""), cuenta("user2", "1")}, ""},
+		{"ninguna sigue la convención", "user1@ejemplo.edu.co", []scimUser{cuenta("user3", "1"), cuenta("user2", "1")}, ""},
+		{"dos siguen la convención", "user1@ejemplo.edu.co", []scimUser{cuenta("user1", "1"), cuenta("USER1", "2")}, ""},
+		{"correo institucional en mayúsculas", "User1@Ejemplo.edu.co", []scimUser{cuenta("user1", "1"), cuenta("user2", "1")}, "user1"},
+		{"correo no institucional", "user1@gmail.com", []scimUser{cuenta("user1", "1"), cuenta("user2", "1")}, ""},
+		{"subdominio", "user1@correo.ejemplo.edu.co", []scimUser{cuenta("user1", "1"), cuenta("user2", "1")}, ""},
 		{"solo el dominio", "@ejemplo.edu.co", []scimUser{cuenta("", "1")}, ""},
-		{"no es un correo", "ana", []scimUser{cuenta("ana", "1")}, ""},
+		{"no es un correo", "user1", []scimUser{cuenta("user1", "1")}, ""},
 	} {
 		got := ""
 		if u := getCuentaByEmailUsername(c.correo, c.usuarios); u != nil {
@@ -224,21 +220,21 @@ func TestGetCuentaByEmailUsername(t *testing.T) {
 	}
 
 	usarDominio(t, "")
-	assert.Nil(t, getCuentaByEmailUsername("ana@ejemplo.edu.co", []scimUser{cuenta("ana", "1")}), "sin dominio configurado")
+	assert.Nil(t, getCuentaByEmailUsername("user1@ejemplo.edu.co", []scimUser{cuenta("user1", "1")}), "sin dominio configurado")
 }
 
 func TestGetInfoByDocumento(t *testing.T) {
 	fakeUsuariosIS(t,
-		map[string]string{"u1": "ana", "u2": "dup1", "u3": "dup2"},
+		map[string]string{"u1": "user1", "u2": "user2", "u3": "user3"},
 		map[string][]string{
 			customSchema + `:documento eq "100"`: {"u1"},
 			customSchema + `:documento eq "200"`: {"u2", "u3"},
 		})
 
 	for documento, want := range map[string]string{
-		"100": "ana", // una sola cuenta
-		"200": "",    // varias cuentas
-		"300": "",    // ninguna cuenta
+		"100": "user1", // una sola cuenta
+		"200": "",      // varias cuentas
+		"300": "",      // ninguna cuenta
 	} {
 		u, err := GetInfoByDocumento(context.Background(), documento)
 		require.NoError(t, err, "documento %s", documento)
@@ -297,11 +293,11 @@ func (p *parcheGrupo) operacion(t *testing.T) map[string]any {
 func TestAgregarUsuarioGrupo(t *testing.T) {
 	parche := fakeGruposIS(t)
 
-	usuario := &Usuario{ID: "u1", UserName: "ana"}
+	usuario := &Usuario{ID: "u1", UserName: "user1"}
 	require.NoError(t, AgregarUsuarioGrupo(context.Background(), usuario, "GRUPO"))
 	assert.Equal(t, map[string]any{
 		"op":    "add",
-		"value": map[string]any{"members": []any{map[string]any{"value": "u1", "display": "ana"}}},
+		"value": map[string]any{"members": []any{map[string]any{"value": "u1", "display": "user1"}}},
 	}, parche.operacion(t))
 
 	assert.ErrorIs(t, AgregarUsuarioGrupo(context.Background(), usuario, "NO_EXISTE"), ErrGrupoNoExiste)

@@ -11,6 +11,7 @@ import (
 	"github.com/udistrital/autenticacion_mid/helpers"
 	"github.com/udistrital/autenticacion_mid/models"
 	"github.com/udistrital/autenticacion_mid/scim"
+	"github.com/udistrital/utils_oas/auditoria"
 )
 
 var secretPrefix = beego.AppConfig.String("secretPrefix")
@@ -42,7 +43,8 @@ func GetInfoByEmail(ctx context.Context, m *models.Token) (u *models.UserInfo, e
 // GetInfoUsuario devuelve los datos, roles y grupos del usuario en IS, sin los
 // grupos con roles, junto con sus datos de estudiante.
 func GetInfoUsuario(ctx context.Context, user models.UserName) (*models.InfoUsuario, map[string]any) {
-	usuario, err := scim.GetGruposUsuario(ctx, user.User)
+	solicitante, _ := auditoria.UserFromContext(ctx)
+	usuario, err := scim.GetGruposUsuario(ctx, user.User, solicitante.Sub)
 	if err != nil {
 		outputError := map[string]any{"Function": "FuncionalidadMidController:userRol", "Error": err}
 		return nil, outputError
