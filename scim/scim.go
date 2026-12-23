@@ -23,9 +23,8 @@ import (
 // y tokens client_credentials.
 
 const (
-	customSchema     = "urn:scim:schemas:extension:custom:User"
-	scimScopes       = "internal_user_mgt_list internal_user_mgt_view internal_group_mgt_view internal_group_mgt_update"
-	auditoriaUserKey = "user"
+	customSchema = "urn:scim:schemas:extension:custom:User"
+	scimScopes   = "internal_user_mgt_list internal_user_mgt_view internal_group_mgt_view internal_group_mgt_update"
 
 	attrUserName = "userName"
 	attrEmails   = "emails"
@@ -126,8 +125,9 @@ var (
 )
 
 // GetGruposUsuario devuelve la cuenta del usuario (correo o nombre de usuario)
-// con sus grupos, o nil si no hay una sola.
-func GetGruposUsuario(ctx context.Context, usuario string) (*Usuario, error) {
+// con sus grupos, o nil si no hay una sola. Si varias tienen el correo, prefiere
+// la del sub del token.
+func GetGruposUsuario(ctx context.Context, usuario, sub string) (*Usuario, error) {
 	porCorreo := strings.Contains(usuario, "@")
 	atributo := attrUserName
 	if porCorreo {
@@ -143,7 +143,7 @@ func GetGruposUsuario(ctx context.Context, usuario string) (*Usuario, error) {
 		return toUsuario(usuarios[0]), nil
 	}
 	if porCorreo && len(usuarios) == 0 {
-		return getCuentaByUsername(ctx, usuario)
+		return getCuentaByUsername(ctx, usuario, sub)
 	}
 	if len(usuarios) == 0 {
 		logs.Warning("usuario no registrado %s", usuario)
@@ -151,7 +151,6 @@ func GetGruposUsuario(ctx context.Context, usuario string) (*Usuario, error) {
 	}
 
 	// Varias cuentas tienen el correo.
-	sub, _ := ctx.Value(auditoriaUserKey).(string)
 	if cuenta := getCuentaByToken(sub, usuarios); cuenta != nil {
 		logs.Info("%d cuentas tienen el email %s: se usa la del token, %s", len(usuarios), usuario, cuenta.UserName)
 		return toUsuario(*cuenta), nil
@@ -243,8 +242,7 @@ func ClientCredentialsRequest(ctx context.Context, clientID, clientSecret, scope
 	return response, err
 }
 
-// getCuentaByToken devuelve la cuenta del token, por el ID o el nombre de usuario
-// de su sub, o nil.
+// getCuentaByToken devuelve la cuenta con el ID o nombre de usuario del sub, o nil.
 func getCuentaByToken(sub string, usuarios []scimUser) *scimUser {
 	if sub == "" {
 		return nil
@@ -270,14 +268,14 @@ func getCuentaByToken(sub string, usuarios []scimUser) *scimUser {
 
 // getCuentaByUsername busca la cuenta de un correo institucional por su nombre
 // de usuario.
-func getCuentaByUsername(ctx context.Context, correo string) (*Usuario, error) {
+func getCuentaByUsername(ctx context.Context, correo, sub string) (*Usuario, error) {
 	username, ok := getEmailUsername(correo)
 	if !ok {
 		logs.Warning("usuario no registrado %s", correo)
 		return nil, nil
 	}
 
-	usuario, err := GetGruposUsuario(ctx, username)
+	usuario, err := GetGruposUsuario(ctx, username, sub)
 	if usuario != nil && usuario.Email == "" {
 		usuario.Email = correo
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/astaxie/beego/logs"
 
 	"github.com/udistrital/autenticacion_mid/scim"
+	"github.com/udistrital/utils_oas/auditoria"
 )
 
 var ErrGrupoNoGestionable = errors.New("el grupo no se puede gestionar")
@@ -21,7 +22,8 @@ func AgregarGrupo(ctx context.Context, usuario, grupo string) (u *scim.Usuario, 
 		return nil, false, fmt.Errorf("%w: %s", ErrGrupoNoGestionable, grupo)
 	}
 
-	u, err = scim.GetGruposUsuario(ctx, usuario)
+	solicitante, _ := auditoria.UserFromContext(ctx)
+	u, err = scim.GetGruposUsuario(ctx, usuario, solicitante.Sub)
 	if err != nil {
 		return nil, false, err
 	}
@@ -54,7 +56,8 @@ func QuitarGrupo(ctx context.Context, usuario, grupo string) (u *scim.Usuario, n
 		return nil, false, fmt.Errorf("%w: %s", ErrGrupoNoGestionable, grupo)
 	}
 
-	u, err = scim.GetGruposUsuario(ctx, usuario)
+	solicitante, _ := auditoria.UserFromContext(ctx)
+	u, err = scim.GetGruposUsuario(ctx, usuario, solicitante.Sub)
 	if err != nil {
 		return nil, false, err
 	}
